@@ -1,0 +1,65 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: pineco
+      POSTGRES_USER: pineco
+      POSTGRES_PASSWORD: pineco
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pineco"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: ./backend
+    command: python3 manage.py runserver 0.0.0.0:8000
+    volumes:
+      - ./backend:/app
+    ports:
+      - "8001:8000"
+    environment:
+      - SECRET_KEY=pineco-dev-secret-key-change-in-production
+      - DEBUG=True
+      - DATABASE_URL=postgres://pineco:pineco@db:5432/pineco
+      - LOCAL_LLM_BASE_URL=${LOCAL_LLM_BASE_URL:-http://host.docker.internal:8080/v1}
+      - LOCAL_LLM_MODEL=${LOCAL_LLM_MODEL:-qwen-3.5-9b}
+      - LOCAL_LLM_API_KEY=${LOCAL_LLM_API_KEY:-not-needed}
+      - HF_TOKEN=${HF_TOKEN:-}
+      - PINELABS_API_KEY=${PINELABS_API_KEY:-}
+      - PINELABS_MID=${PINELABS_MID:-}
+      - PINELABS_SECRET=${PINELABS_SECRET:-}
+      - AWS_ENDPOINT_URL=http://localstack:4566
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_DEFAULT_REGION=ap-south-1
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    command: npm run dev -- --host 0.0.0.0
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    ports:
+      - "5174:5173"
+    environment:
+      - BACKEND_URL=http://backend:8000
+
+  localstack:
+    image: localstack/localstack
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=ec2
+
+volumes:
+  postgres_data:

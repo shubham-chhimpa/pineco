@@ -59,25 +59,54 @@ def parse_intent(user_message: str) -> dict:
     base_url = settings.LOCAL_LLM_BASE_URL
     model = settings.LOCAL_LLM_MODEL
     api_key = settings.LOCAL_LLM_API_KEY
+    timeout_s = getattr(settings, "LLM_TIMEOUT_SECONDS", 20)
+    max_tokens = getattr(settings, "LLM_MAX_TOKENS", 1024)
+    allow_fallback = getattr(settings, "LLM_FALLBACK_ENABLED", True)
 
     try:
         from openai import OpenAI
-        client = OpenAI(base_url=base_url, api_key=api_key)
+        client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s)
 
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_message},
-            ],
-            temperature=0.2,
-            max_tokens=512,
-        )
-        raw = response.choices[0].message.content
+        def _call(system_prompt: str):
+            return client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_message},
+                ],
+                temperature=0.0,
+                max_tokens=max_tokens,
+            )
+
+        response = _call(SYSTEM_PROMPT)
+        # Different OpenAI-compatible servers return content in slightly different shapes.
+        raw = ""
+        try:
+            raw = (response.choices[0].message.content or "").strip()
+        except Exception:
+            raw = ""
+        if not raw:
+            # Some servers may return "text" instead of "message.content".
+            try:
+                raw = (getattr(response.choices[0], "text", "") or "").strip()
+            except Exception:
+                raw = ""
+
+        if not raw:
+            logger.error(
+                "[LLM] Empty response from model=%s at %s. Full choices=%s",
+                model,
+                base_url,
+                getattr(response, "choices", None),
+            )
+            raise RuntimeError("LLM returned empty response")
+
         logger.info(f"[LLM] Raw response:\n{raw}")
         return _extract_from_raw(raw)
 
     except Exception as e:
+        if not allow_fallback:
+            raise
         logger.warning(f"[LLM] Call to {base_url} failed: {e} — using fallback parser")
         return _fallback_parse(user_message)
 

@@ -16,6 +16,7 @@ from .models import User, Wallet, Transaction, Instance, ChatMessage
 from .gemini_parser import parse_intent, GPU_PRICING
 from .skypilot_mock import launch_instance, provision_async
 from . import pinelabs
+from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
@@ -549,14 +550,28 @@ def wallet_topup_initiate(request):
         status=Transaction.Status.PENDING,
     )
 
-    # Call PineLabs (or mock)
-    callback_url = request.build_absolute_uri('/api/wallet/topup/callback/')
+    # Plural must be able to reach this callback URL. In Docker/local dev,
+    # request.build_absolute_uri() often produces an internal hostname (e.g. http://backend:8000)
+    # which Plural cannot call. Set PUBLIC_BASE_URL to your ngrok / deployed URL.
+    base = (getattr(settings, 'PUBLIC_BASE_URL', '') or '').rstrip('/')
+    if base:
+        callback_url = f"{base}/api/wallet/topup/callback/"
+    else:
+        callback_url = request.build_absolute_uri('/api/wallet/topup/callback/')
     result = pinelabs.initiate_payment(amount_paise, str(tx.id), callback_url)
 
     # Store PineLabs ref
     if result.get('pinelabs_ref'):
         tx.pinelabs_ref = result['pinelabs_ref']
         tx.save()
+
+    # Demo/UAT mode: immediately credit wallet without waiting for callback/webhook.
+    # This makes the UI balance update instantly.
+    if getattr(settings, 'AUTO_CREDIT_TOPUP', False) and tx.status != Transaction.Status.SUCCESS:
+        tx.status = Transaction.Status.SUCCESS
+        tx.save()
+        wallet.balance_paise += tx.amount_paise
+        wallet.save()
 
     return _ok({
         'payment_url': result.get('payment_url', ''),
@@ -569,33 +584,45 @@ def wallet_topup_initiate(request):
 @csrf_exempt
 @require_http_methods(['POST', 'OPTIONS'])
 def wallet_topup_callback(request):
-    """PineLabs webhook — verifies and credits wallet."""
+    """Plural callback/webhook — verifies and credits wallet."""
     if request.method == 'OPTIONS':
         return options_handler(request)
 
     payload_bytes = request.body
-    received_sig = request.headers.get('X-PineLabs-Signature', '')
+    body = _json_body(request)
+    # Plural sends a signature we verify using client_secret.
+    # Depending on your Plural config this may arrive as a header or a field.
+    received_sig = (
+        request.headers.get('X-Plural-Signature')
+        or body.get('signature', '')
+    )
 
     if not pinelabs.verify_callback_signature(payload_bytes, received_sig):
         return _err('Invalid signature', status=403)
 
-    body = _json_body(request)
-    merchant_ref = body.get('merchant_ref', '')
-    payment_status = body.get('payment_status', '').upper()
-    pinelabs_ref = body.get('payment_id', '')
+    # Minimal callback per docs: { "order_id": "...", "status": "AUTHORIZED", "signature": "..." }
+    order_id = body.get('order_id', '')
+    payment_status = body.get('status', '').upper()
+    payment_id = body.get('payment_id', '')
 
-    try:
-        tx = Transaction.objects.get(id=merchant_ref)
-    except Transaction.DoesNotExist:
+    tx = None
+    if order_id:
+        tx = Transaction.objects.filter(pinelabs_ref=order_id).first()
+    # Some integrations might send payment_id instead of order_id in follow-up callbacks/webhooks.
+    if not tx and payment_id:
+        tx = Transaction.objects.filter(pinelabs_ref=payment_id).first()
+    if not tx:
         return _err('Transaction not found', status=404)
 
     if tx.status == Transaction.Status.SUCCESS:
         # Idempotent
         return _ok({'status': 'ok', 'note': 'already_credited'})
 
-    if payment_status == 'SUCCESS':
+    # Treat AUTHORIZED / CAPTURED as success (adjust if your flow differs).
+    if payment_status in ('SUCCESS', 'AUTHORIZED', 'CAPTURED'):
         tx.status = Transaction.Status.SUCCESS
-        tx.pinelabs_ref = pinelabs_ref
+        # Keep order_id in pinelabs_ref for consistent correlation. If you want to store
+        # payment_id too, add a new DB field; don't overwrite the order_id.
         tx.save()
 
         wallet = tx.wallet

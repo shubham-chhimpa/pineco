@@ -33,8 +33,11 @@ export function WalletProvider({ children }) {
   }, [refresh])
 
   const initiateTopup = useCallback(async (amount_inr) => {
-    return api.initiateTopup(amount_inr)
-  }, [])
+    const data = await api.initiateTopup(amount_inr)
+    // If backend is configured to auto-credit, refresh immediately so UI updates.
+    await refresh()
+    return data
+  }, [refresh])
 
   return (
     <WalletContext.Provider value={{ wallet, loading, refresh, simulateTopup, initiateTopup }}>

@@ -60,14 +60,24 @@ APPEND_SLASH = False
 LOCAL_LLM_BASE_URL = os.environ.get('LOCAL_LLM_BASE_URL', 'http://host.docker.internal:8080/v1')
 LOCAL_LLM_MODEL = os.environ.get('LOCAL_LLM_MODEL', 'qwen-3.5-9b')
 LOCAL_LLM_API_KEY = os.environ.get('LOCAL_LLM_API_KEY', 'not-needed')
+LLM_TIMEOUT_SECONDS = int(os.environ.get('LLM_TIMEOUT_SECONDS', '20'))
+LLM_MAX_TOKENS = int(os.environ.get('LLM_MAX_TOKENS', '1024'))
+LLM_FALLBACK_ENABLED = os.environ.get('LLM_FALLBACK_ENABLED', 'True') == 'True'
 
 # HuggingFace
 HF_TOKEN = os.environ.get('HF_TOKEN', '')
 
-# PineLabs
-PINELABS_API_KEY = os.environ.get('PINELABS_API_KEY', '')
-PINELABS_MID = os.environ.get('PINELABS_MID', '')
-PINELABS_SECRET = os.environ.get('PINELABS_SECRET', '')
+# PineLabs / Plural (UPI)
+PLURAL_BASE_URL = os.environ.get('PLURAL_BASE_URL', 'https://pluraluat.v2.pinepg.in')
+PLURAL_CLIENT_ID = os.environ.get('PLURAL_CLIENT_ID', '')
+PLURAL_CLIENT_SECRET = os.environ.get('PLURAL_CLIENT_SECRET', '')
+
+# Public URL used in payment callbacks/webhooks (must be reachable by Plural)
+PUBLIC_BASE_URL = os.environ.get('PUBLIC_BASE_URL', '')
+
+# Dev/UAT helper: credit wallet immediately after initiating payment.
+# Use only for demos; keep False for real payment reconciliation.
+AUTO_CREDIT_TOPUP = os.environ.get('AUTO_CREDIT_TOPUP', 'False') == 'True'
 
 # AWS / LocalStack
 AWS_ENDPOINT_URL = os.environ.get('AWS_ENDPOINT_URL', 'http://localhost:4566')
